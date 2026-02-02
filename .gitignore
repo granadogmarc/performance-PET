@@ -1,0 +1,30 @@
+# Build directories
+build/
+CMakeFiles/
+CMakeCache.txt
+cmake_install.cmake
+Makefile
+
+# Compiled executables
+Sensitivity
+NECR
+CTR
+Comparison
+first_analysis
+new_Sensitivity
+test_DOI
+
+# Output files
+*.png
+*.pdf
+*.csv
+*.root
+
+# Editor files
+*~
+*.swp
+.vscode/
+.idea/
+
+# OS files
+.DS_Store
