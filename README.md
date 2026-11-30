@@ -63,7 +63,12 @@ Options:
   --range-min <value>     Histogram minimum in ps (default: -150)
   --range-max <value>     Histogram maximum in ps (default: 150)
   --doi-correction <val>  DOI correction factor in ps/layer (default: 0, disabled)
+  --true-only             Use only true coincidences (same eventID, no phantom
+                          Compton/Rayleigh scatter); rejects randoms and scatters
   --help                  Show help message
+
+Example:
+  ./CTR --input file.root --true-only --output CTR_trues.png
 ```
 
 ### NECR
