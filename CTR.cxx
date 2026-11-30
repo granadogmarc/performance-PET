@@ -24,6 +24,8 @@ void PrintUsage(const char* programName) {
     std::cout << "  --range-min <value>     Histogram minimum in ps (default: -150)" << std::endl;
     std::cout << "  --range-max <value>     Histogram maximum in ps (default: 150)" << std::endl;
     std::cout << "  --doi-correction <val>  DOI correction factor in ps/layer (default: 0, disabled)" << std::endl;
+    std::cout << "  --true-only             Use only true coincidences (same eventID, no phantom" << std::endl;
+    std::cout << "                          Compton/Rayleigh scatter); rejects randoms and scatters" << std::endl;
     std::cout << "  --help                  Show this help message" << std::endl;
 }
 
@@ -35,6 +37,7 @@ int main(int argc, char** argv) {
     Double_t rangeMin = -150;
     Double_t rangeMax = 150;
     Double_t doiCorrection = 0.0;  // ps per layer, 0 means disabled
+    bool trueOnly = false;         // keep only true (unscattered, non-random) coincidences
 
     // Parse command-line arguments
     for (int i = 1; i < argc; ++i) {
@@ -54,6 +57,8 @@ int main(int argc, char** argv) {
             rangeMax = std::atof(argv[++i]);
         } else if (arg == "--doi-correction" && i + 1 < argc) {
             doiCorrection = std::atof(argv[++i]);
+        } else if (arg == "--true-only") {
+            trueOnly = true;
         } else {
             std::cerr << "Unknown option: " << arg << std::endl;
             PrintUsage(argv[0]);
@@ -75,6 +80,7 @@ int main(int argc, char** argv) {
     std::cout << "  Histogram bins: " << nBins << std::endl;
     std::cout << "  Range: [" << rangeMin << ", " << rangeMax << "] ps" << std::endl;
     std::cout << "  DOI correction: " << (doiCorrection != 0 ? std::to_string(doiCorrection) + " ps/layer" : "disabled") << std::endl;
+    std::cout << "  Event selection: " << (trueOnly ? "true coincidences only" : "all coincidences") << std::endl;
 
     // Open the ROOT file
     TRandom rand;
@@ -100,6 +106,7 @@ int main(int argc, char** argv) {
     Double_t time1, time2;
     int layerID1, layerID2;
     TH1F* hist_time_dif = new TH1F("time_dif", "CTR", nBins, rangeMin, rangeMax);
+    hist_time_dif->SetDirectory(nullptr);  // we own it; avoid double delete on file->Close()
     hist_time_dif->Reset();
 
     numEntries = coincidences->GetEntries();
@@ -109,11 +116,48 @@ int main(int argc, char** argv) {
     coincidences->SetBranchAddress("layerID1", &layerID1);
     coincidences->SetBranchAddress("layerID2", &layerID2);
 
+    // Branches needed to classify true coincidences (same definition as NECR)
+    Int_t eventID1 = 0, eventID2 = 0;
+    Int_t comptonPhantom1 = 0, comptonPhantom2 = 0;
+    Int_t RayleighPhantom1 = 0, RayleighPhantom2 = 0;
+    if (trueOnly) {
+        const char* requiredBranches[] = {"eventID1", "eventID2",
+                                          "comptonPhantom1", "comptonPhantom2",
+                                          "RayleighPhantom1", "RayleighPhantom2"};
+        for (const char* b : requiredBranches) {
+            if (!coincidences->GetBranch(b)) {
+                std::cerr << "Error: --true-only requires branch '" << b
+                          << "' in the Coincidences tree." << std::endl;
+                file->Close();
+                return 1;
+            }
+        }
+        coincidences->SetBranchAddress("eventID1", &eventID1);
+        coincidences->SetBranchAddress("eventID2", &eventID2);
+        coincidences->SetBranchAddress("comptonPhantom1", &comptonPhantom1);
+        coincidences->SetBranchAddress("comptonPhantom2", &comptonPhantom2);
+        coincidences->SetBranchAddress("RayleighPhantom1", &RayleighPhantom1);
+        coincidences->SetBranchAddress("RayleighPhantom2", &RayleighPhantom2);
+    }
+    Long64_t nUsed = 0;
+
     std::cout << "Processing " << numEntries << " coincidences..." << std::endl;
 
     if (numEntries != 0) {
         for (Long64_t i = 0; i < numEntries; ++i) {
             coincidences->GetEntry(i);
+
+            // Progress indicator
+            if (i % 100000 == 0 && i > 0) {
+                std::cout << "  Processed " << i << "/" << numEntries << " entries..." << std::endl;
+            }
+
+            if (trueOnly) {
+                bool isRandom  = (eventID1 != eventID2);
+                bool isScatter = (comptonPhantom1 != 0 || comptonPhantom2 != 0 ||
+                                  RayleighPhantom1 != 0 || RayleighPhantom2 != 0);
+                if (isRandom || isScatter) continue;
+            }
 
             double randomNumber = rand.Gaus(0, 1);
             double t_diff;
@@ -131,11 +175,15 @@ int main(int argc, char** argv) {
             }
 
             hist_time_dif->Fill(t_diff);
+            ++nUsed;
+        }
 
-            // Progress indicator
-            if (i % 100000 == 0 && i > 0) {
-                std::cout << "  Processed " << i << "/" << numEntries << " entries..." << std::endl;
-            }
+        std::cout << "Coincidences used: " << nUsed << "/" << numEntries
+                  << (trueOnly ? " (true only)" : "") << std::endl;
+        if (nUsed == 0) {
+            std::cerr << "Error: No coincidences passed the selection." << std::endl;
+            file->Close();
+            return 1;
         }
     } else {
         std::cout << "Warning: No entries found. No coincidences in this file." << std::endl;
